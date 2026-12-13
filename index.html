@@ -499,20 +499,28 @@ function useSub(k){if(state!=='play'||ended)return;const st=P.stock[k];if(P.sub)
 
 /* ---------- 音 ---------- */
 let AC=null,master=null,bgmG=null,NB=null,muted=store.get('ginga_mute','0')==='1';
-function ac(){if(!AC){try{AC=new(window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=muted?0:1;const cp=AC.createDynamicsCompressor();cp.threshold.value=-16;cp.knee.value=10;cp.ratio.value=5;cp.attack.value=.002;cp.release.value=.18;const out=AC.createGain();out.gain.value=1.25;master.connect(cp).connect(out).connect(AC.destination);bgmG=AC.createGain();bgmG.gain.value=.38;bgmG.connect(master);
+function ac(){if(!AC){try{const ACC=window.AudioContext||window.webkitAudioContext;try{AC=new ACC({latencyHint:'balanced'});}catch(e){AC=new ACC();}master=AC.createGain();master.gain.value=muted?0:1;const cp=AC.createDynamicsCompressor();cp.threshold.value=-16;cp.knee.value=10;cp.ratio.value=5;cp.attack.value=.002;cp.release.value=.18;const out=AC.createGain();out.gain.value=1.25;master.connect(cp).connect(out).connect(AC.destination);bgmG=AC.createGain();bgmG.gain.value=.38;bgmG.connect(master);
   FX=AC.createGain();FX.gain.value=.72;const eq=AC.createBiquadFilter();eq.type='highshelf';eq.frequency.value=5200;eq.gain.value=-5;const lo=AC.createBiquadFilter();lo.type='peaking';lo.frequency.value=180;lo.Q.value=.8;lo.gain.value=3;FX.connect(eq).connect(lo).connect(master);
-  try{const len=AC.sampleRate*1.6|0,ir=AC.createBuffer(2,len,AC.sampleRate);for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<len;i++){const t=i/len;d[i]=(Math.random()*2-1)*Math.pow(1-t,3.2)*(i<AC.sampleRate*.012?i/(AC.sampleRate*.012):1);}}
+  try{const len=AC.sampleRate*1.1|0,ir=AC.createBuffer(2,len,AC.sampleRate);for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<len;i++){const t=i/len;d[i]=(Math.random()*2-1)*Math.pow(1-t,3.2)*(i<AC.sampleRate*.012?i/(AC.sampleRate*.012):1);}}
     const rv=AC.createConvolver();rv.buffer=ir;const rvF=AC.createBiquadFilter();rvF.type='lowpass';rvF.frequency.value=4200;const rvG=AC.createGain();rvG.gain.value=.22;FX.connect(rvF).connect(rv).connect(rvG).connect(master);}catch(e){}
   NB=AC.createBuffer(1,AC.sampleRate*.8|0,AC.sampleRate);const d=NB.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}catch(e){AC=null}}if(AC&&AC.state==='suspended')AC.resume().catch(()=>{});return AC}
 function tone(f,d,type,v,when,slide,dest){if(!AC)return;const tt=AC.currentTime+(when||0);type=type||'sine';const gn=AC.createGain(),out=dest||FX||master;
   const hard=type==='square'||type==='sawtooth';let node=gn;
   if(hard&&!dest){const lp=AC.createBiquadFilter();lp.type='lowpass';lp.Q.value=.6;lp.frequency.setValueAtTime(Math.min(14000,f*7),tt);if(slide)lp.frequency.exponentialRampToValueAtTime(Math.max(200,Math.min(14000,f*slide*7)),tt+d);gn.connect(lp);node=lp;}
   const mk1=(det,vol)=>{const o=AC.createOscillator(),og=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,tt);o.detune.value=det;if(slide)o.frequency.exponentialRampToValueAtTime(f*slide,tt+d);og.gain.value=vol;o.connect(og).connect(gn);o.start(tt);o.stop(tt+d+.03);};
-  if(hard&&!dest){mk1(-7,.6);mk1(7,.6);}else mk1(0,1);
+  if(hard&&!dest&&!TLITE){mk1(-7,.6);mk1(7,.6);}else mk1(0,1);
   const att=Math.min(.012,d*.2);gn.gain.setValueAtTime(1e-4,tt);gn.gain.exponentialRampToValueAtTime(v||.15,tt+att);gn.gain.exponentialRampToValueAtTime(1e-4,tt+d);node.connect(out);}
 function noise(d,v,when,f1,f2,type,q){if(!AC||!NB)return;const tt=AC.currentTime+(when||0);const s=AC.createBufferSource(),fl=AC.createBiquadFilter(),gn=AC.createGain();s.buffer=NB;fl.type=type||'bandpass';fl.Q.value=q||1;fl.frequency.setValueAtTime(f1,tt);if(f2)fl.frequency.exponentialRampToValueAtTime(f2,tt+d);gn.gain.setValueAtTime(1e-4,tt);gn.gain.exponentialRampToValueAtTime(v,tt+.008);gn.gain.exponentialRampToValueAtTime(1e-4,tt+d);s.connect(fl).connect(gn).connect(FX||master);s.start(tt,Math.random()*.2);s.stop(tt+d+.03)}
-let sfxCD={},FX=null;
-function sfx(k,n){if(!AC)return;const now_=AC.currentTime;const cd={shot:.07,hit:.04,pop:.03,graze:.05,medal:.03,dive:.15}[k];if(cd){if(sfxCD[k]&&now_-sfxCD[k]<cd)return;sfxCD[k]=now_;}
+let sfxCD={},FX=null,TLITE=false,VOX=[];
+/* 同時発音の上限：大量撃破時に音声処理が追いつかずBGMや他の音が途切れるのを防ぐ */
+const SDUR={shot:.06,hit:.06,pop:.34,boom:.95,bombx:.85,medal:.24,graze:.06,dive:.4,msHit:.4,pHit:.3,item:.5,repair:.6,laser:1,alert:.35,msl:1.4,stun:.3};
+const SLOW={shot:1,hit:1,pop:1,graze:1,medal:1,dive:1,boom:1,bombx:1,msHit:1};
+const SKMAX={shot:2,hit:2,pop:3,graze:2,medal:3,dive:2,boom:2,bombx:2,msHit:2,item:2};
+const VMAX=14,VLOW=9;
+function sfx(k,n){if(!AC)return;const now_=AC.currentTime;const cd={shot:.07,hit:.06,pop:.07,graze:.06,medal:.06,dive:.15,boom:.12,bombx:.1,msHit:.12}[k];if(cd){if(sfxCD[k]&&now_-sfxCD[k]<cd)return;}
+  VOX=VOX.filter(v=>v.e>now_);const low=!!SLOW[k];if(VOX.length>=(low?VLOW:VMAX))return;if(SKMAX[k]){let c=0;for(const v of VOX)if(v.k===k)c++;if(c>=SKMAX[k])return;}
+  if(cd)sfxCD[k]=now_;VOX.push({k,e:now_+(SDUR[k]||.6)});TLITE=low;try{sfx_(k,n);}finally{TLITE=false;}}
+function sfx_(k,n){
   const N=f=>Math.pow(2,f/12);
   switch(k){
   case'shot':tone(1900,.05,'square',.05,0,.45);tone(950,.04,'triangle',.05,0,.5);break;
